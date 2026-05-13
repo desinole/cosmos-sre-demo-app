@@ -1,0 +1,11 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+    "COSMOS_CONN": "<paste your Cosmos DB connection string here>",
+    "COSMOS_DB": "appdb",
+    "COSMOS_CONTAINER": "orders",
+    "APPLICATIONINSIGHTS_CONNECTION_STRING": "<paste your App Insights connection string here>"
+  }
+}
