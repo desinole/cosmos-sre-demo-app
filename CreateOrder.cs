@@ -8,16 +8,14 @@ namespace CosmosSreDemo;
 
 public class CreateOrder
 {
-    // NOTE (demo bug #1): no tuned retry policy. RetryAfter is not surfaced
-    // to the caller, so 429s show up directly in App Insights as failed deps.
-    private static readonly CosmosClient _client =
-        new CosmosClient(
-            Environment.GetEnvironmentVariable("COSMOS_CONN"),
-            new CosmosClientOptions { ApplicationName = "cossre-demo" });
-
+    private readonly CosmosClient _client;
     private readonly ILogger _log;
 
-    public CreateOrder(ILoggerFactory lf) => _log = lf.CreateLogger<CreateOrder>();
+    public CreateOrder(CosmosClient client, ILoggerFactory lf)
+    {
+        _client = client;
+        _log = lf.CreateLogger<CreateOrder>();
+    }
 
     [Function("CreateOrder")]
     public async Task<HttpResponseData> Run(
@@ -27,12 +25,13 @@ public class CreateOrder
         var ctName = Environment.GetEnvironmentVariable("COSMOS_CONTAINER") ?? "orders";
         var container = _client.GetContainer(dbName, ctName);
 
-        // NOTE (demo bug #2): every write goes to the same logical partition "VIP".
-        // SRE Agent should flag this as a hot partition once load hits the container.
+        // Use a unique partition key per order to distribute writes evenly
+        // across physical partitions and avoid hot-partition throttling.
+        var orderId = Guid.NewGuid().ToString();
         var doc = new
         {
-            id = Guid.NewGuid().ToString(),
-            partitionKey = "VIP",
+            id = orderId,
+            partitionKey = orderId,
             createdAt = DateTime.UtcNow,
             payload = new string('x', 1024)
         };
@@ -40,7 +39,7 @@ public class CreateOrder
         var resp = req.CreateResponse();
         try
         {
-            var r = await container.CreateItemAsync(doc, new PartitionKey("VIP"));
+            var r = await container.CreateItemAsync(doc, new PartitionKey(orderId));
             resp.StatusCode = HttpStatusCode.Created;
             await resp.WriteStringAsync($"OK ru={r.RequestCharge}");
         }
@@ -48,6 +47,11 @@ public class CreateOrder
         {
             _log.LogWarning("429 from Cosmos, retryAfter={ms}ms", ex.RetryAfter?.TotalMilliseconds);
             resp.StatusCode = (HttpStatusCode)429;
+            if (ex.RetryAfter.HasValue)
+            {
+                resp.Headers.Add("Retry-After",
+                    ((int)Math.Ceiling(ex.RetryAfter.Value.TotalSeconds)).ToString());
+            }
             await resp.WriteStringAsync("throttled");
         }
         return resp;
